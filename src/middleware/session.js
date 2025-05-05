@@ -1,24 +1,25 @@
-import session from "express-session";
-import connectPgSimple from "connect-pg-simple";
-import pool from "../config/db.js";
+import { supabase } from "../config/db.js";
 
-const PgSession = connectPgSimple(session);
-const pgSession = new PgSession({
-  pool,
-  tableName: "session",
-});
+const sessionMiddleware = async (req, res, next) => {
+  const sessionID = req.cookies?.sessionID;
 
-const sessionMiddleware = session({
-  store: pgSession,
-  secret: "dark_night",
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    maxAge: 30 * 24 * 60 * 60 * 1000,
-    httpOnly: true,
-    secure: false,
-    sameSite: false,
-  }, //30 days
-});
+  if (!sessionID) return next();
+
+  const { data, error } = await supabase
+    .from("sessions")
+    .select("*")
+    .eq("id", sessionID)
+    .gt("expires_at", new Date().toISOString())
+    .single();
+
+  if (error || !data) return next();
+
+  req.session = {
+    userID: data.user_id,
+    sessionID: data.id,
+  };
+
+  next();
+};
 
 export default sessionMiddleware;

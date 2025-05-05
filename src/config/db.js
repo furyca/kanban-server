@@ -1,21 +1,7 @@
-import pkg from "pg";
-const { Pool } = pkg;
+import { createClient } from "@supabase/supabase-js";
 
-const pool = new Pool({
-  user: process.env.DEV_USERNAME,
-  host: process.env.DEV_HOST,
-  database: process.env.DEV_DB_NAME,
-  password: process.env.DEV_PASSWORD,
-  port: process.env.DEV_DB_PORT,
-});
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
 
-pool
-  .connect()
-  .then(() => {
-    console.log("Connected to PostgreSQL database!");
-  })
-  .catch((err) => {
-    console.error("Connection error", err.stack);
-  });
-
-export default pool;
+export { supabase };

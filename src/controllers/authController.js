@@ -1,14 +1,77 @@
 import bcrypt from "bcrypt";
 import { v4 as uuidv4 } from "uuid";
-import pool from "../config/db.js";
+import { supabase } from "../config/db.js";
+import { OAuth2Client } from "google-auth-library";
+import { createSession } from "../utils/createSession.js";
 
-export const logout = async (req, res) => {  
+const CLIENT_ID = "908384412110-vkaoej6m1ef82drrise1sl06nct5hqur.apps.googleusercontent.com";
+const client = new OAuth2Client(CLIENT_ID);
+
+export const googleAuth = async (req, res) => {
+  const { token } = req.body;
+
   try {
-    await req.session.destroy();
-    await res.clearCookie("connect.sid", { path: "/" });
+    const ticket = await client.verifyIdToken({
+      idToken: token,
+      audience: CLIENT_ID,
+    });
 
-    return res.status(200).json({ redirect: '/login' });
+    const payload = ticket.getPayload();
+
+    const { data: existingUser } = await supabase.from("users").select("*").eq("email", payload.email).single();
+
+    let userID;
+
+    if (!existingUser) {
+      userID = uuidv4();
+      const hash = await bcrypt.hash(uuidv4(), 10);
+      const created_at = new Date().toISOString();
+
+      const { error: insertError } = await supabase.from("users").insert([
+        {
+          id: userID,
+          username: payload.name,
+          password: hash,
+          email: payload.email,
+          created_at,
+        },
+      ]);
+
+      if (insertError) throw insertError;
+    } else {
+      userID = existingUser.id;
+    }
+
+    const sessionID = await createSession(userID);
+
+    res.cookie("sessionID", sessionID, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 gün
+    });
+
+    return res.status(200).json({
+      message: "Login successful!",
+      redirect: "/dashboard",
+    });
   } catch (error) {
+    res.status(401).json({ error: "Invalid token" });
+  }
+};
+
+export const logout = async (req, res) => {
+  try {
+    const sessionID = req.cookies?.sessionID;
+
+    if (sessionID) {
+      await supabase.from("sessions").delete().eq("id", sessionID);
+      res.clearCookie("sessionID");
+    }
+
+    return res.status(200).json({ redirect: "/login" });
+  } catch (error) {
+    console.error("Logout error:", error);
     return res.status(401).json({ redirect: false });
   }
 };
@@ -19,15 +82,19 @@ export const signup = async (req, res) => {
   try {
     const id = uuidv4();
     const hash = bcrypt.hashSync(password, 10);
-    const created_at = new Date().toISOString()
+    const created_at = new Date().toISOString();
 
-    await pool.query("INSERT INTO users (id, username, password, email, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING *", [
-      id,
-      username,
-      hash,
-      email,
-      created_at
+    const { error } = await supabase.from("users").insert([
+      {
+        id,
+        username,
+        password: hash,
+        email,
+        created_at,
+      },
     ]);
+
+    if (error) throw error;
     res.status(201).json({ message: "User added successfully" });
   } catch (err) {
     console.error(err);
@@ -36,40 +103,48 @@ export const signup = async (req, res) => {
 };
 
 export const login = async (req, res) => {
-  const { email, password } = req.body;  
-  
-  try {
-    const result = await pool.query("SELECT * FROM users WHERE email = $1", [email]);
-    const user = result.rows[0];    
+  const { email, password } = req.body;
 
-    if (user) {
-      const match = await bcrypt.compare(password, user.password);
-      req.session.userID = user.id;
-      req.session.username = user.username;
-      if (match) {
-        return res.status(200).json({
-          message: "Login successful!",
-          redirect: "/dashboard",
-          sessionID: req.session.userID,
-          username: req.session.username,
-        });
-      }
+  try {
+    const { data: user, error } = await supabase.from("users").select("*").eq("email", email).single();
+
+    if (error || !user) {
       return res.status(401).json({ message: "Invalid credentials." });
     }
-    return res.status(401).json({ message: "Invalid credentials." });
+
+    const match = await bcrypt.compare(password, user.password);
+
+    if (!match) {
+      return res.status(401).json({ message: "Invalid credentials." });
+    }
+
+    const sessionID = await createSession(user.id);
+
+    res.cookie("sessionID", sessionID, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      message: "Login successful!",
+      redirect: "/dashboard",
+    });
   } catch (error) {
-    console.error("Error querying database", error);
+    console.error("Error querying Supabase", error);
     return res.status(500).json({ message: "Internal server error." });
   }
 };
 
 export const getLogin = (req, res) => {
-  // console.log(req.session.userID);
+  return res.status(200);
 };
+
 export const getSignup = (req, res) => {
-  //console.log(req.session.userID);
+  return res.status(200);
 };
+
 export const getDashboard = (req, res, next) => {
-  //console.log(req.session.userID);
-  next()
+  next();
 };

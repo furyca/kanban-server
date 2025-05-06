@@ -10,11 +10,15 @@ const allowedOrigins = [process.env.DEV_URL, process.env.PROD_URL];
 const app = express();
 
 app.set("trust proxy", 1);
+app.get("/", (req, res) => {
+  res.send("Good to go!");
+});
+
 app.use(
   cors({
     origin: function (origin, callback) {
       if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
+        callback(null, origin);
       } else {
         callback(new Error("Not allowed by CORS"));
       }

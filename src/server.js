@@ -5,24 +5,12 @@ import sessionMiddleware from "./middleware/session.js";
 import routes from "./routes/index.js";
 import cookieParser from "cookie-parser";
 
-const allowedOrigins = [process.env.DEV_URL, process.env.PROD_URL];
-
 const app = express();
 
 app.set("trust proxy", 1);
-app.get("/", (req, res) => {
-  res.send("Good to go!");
-});
-
 app.use(
   cors({
-    origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, origin);
-      } else {
-        callback(new Error("Not allowed by CORS"));
-      }
-    },
+    origin: process.env.DEV_URL,
     methods: ["POST", "PUT", "GET", "PATCH", "OPTIONS", "HEAD", "DELETE"],
     credentials: true,
   })

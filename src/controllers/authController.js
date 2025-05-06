@@ -47,8 +47,8 @@ export const googleAuth = async (req, res) => {
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 gün
+      sameSite: "None",
+      maxAge: 30 * 24 * 60 * 60 * 1000,
     });
 
     return res.status(200).json({
@@ -123,7 +123,7 @@ export const login = async (req, res) => {
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      sameSite: "None",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
 

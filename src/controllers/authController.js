@@ -118,9 +118,8 @@ export const login = async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials." });
     }
 
-    req.session.userID = user.id;
-
     const sessionID = await createSession(user.id);
+
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",

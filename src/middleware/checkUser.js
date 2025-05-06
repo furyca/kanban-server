@@ -15,7 +15,7 @@
 
 // export default checkUser;
 
-import { supabase } from "../supabaseClient";
+import { supabase } from "../config/db.js";
 
 const checkUser = async (req, res, next) => {
   const authPaths = ["/login", "/signup"];

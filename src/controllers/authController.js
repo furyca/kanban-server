@@ -122,7 +122,7 @@ export const login = async (req, res) => {
 
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: true, //process.env.NODE_ENV === "production",
       sameSite: "None",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
@@ -130,6 +130,11 @@ export const login = async (req, res) => {
     return res.status(200).json({
       message: "Login successful!",
       redirect: "/dashboard",
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+      },
     });
   } catch (error) {
     console.error("Error querying Supabase", error);

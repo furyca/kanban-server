@@ -3,7 +3,7 @@ import { supabase } from "../config/db.js";
 
 export const createProject = async (req, res, next) => {
   const { title, description, status } = req.body;
-  const user_id = req.cookies.userID;
+  const user_id = req.user.id;
 
   try {
     const id = uuidv4();
@@ -18,7 +18,6 @@ export const createProject = async (req, res, next) => {
         return res.status(500).json({ message: "All status must be at least 3 characters long" });
       }
     }
-
     const { error: projectError } = await supabase
       .from("projects")
       .insert([{ id, user_id, title, description, created_at }]);
@@ -40,7 +39,7 @@ export const createProject = async (req, res, next) => {
 };
 
 export const readProjects = async (req, res) => {
-  const user_id = req.cookies.userID;
+  const user_id = req.user.id;
 
   try {
     const { data: projects, error: projectError } = await supabase

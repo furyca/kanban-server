@@ -71,7 +71,11 @@ export const readTasks = async (req, res) => {
         .order("created_at", { ascending: true });
 
       if (subtaskError) throw subtaskError;
-      task.subtasks = subtasks;
+
+      task.subtasks = subtasks.map((subtask) => ({
+        subtask_id: subtask.id,
+        ...subtask,
+      }));
     }
 
     return res.status(200).json({ message: "Tasks read successfully!", tasks });
@@ -82,7 +86,7 @@ export const readTasks = async (req, res) => {
 };
 
 export const updateTask = async (req, res, next) => {
-  const { id, title, subtasks, status, project_id } = req.body;
+  const { id, title, subtasks, status, project_id, removalList } = req.body;
   if (!project_id || !id) return res.status(400).json({ message: "Missing task ID or project ID" });
 
   try {
@@ -91,7 +95,7 @@ export const updateTask = async (req, res, next) => {
 
     if (updateError) throw updateError;
 
-    await updateSubtasks(id, subtasks);
+    await updateSubtasks(id, subtasks, removalList);
     req.activeProjectID = project_id;
     next();
   } catch (err) {
@@ -100,13 +104,14 @@ export const updateTask = async (req, res, next) => {
   }
 };
 
-export const updateTaskPatch = async (req, res, next) => {
-  const { id, status, project_id } = req.body;
+export const bulkUpdate = async (req, res, next) => {
+  const { updates, project_id } = req.body;
 
   try {
-    const { error } = await supabase.from("tasks").update({ status }).eq("id", id);
-
-    if (error) throw error;
+    for (const task in updates) {
+      const { error } = await supabase.from("tasks").update({ status: updates[task] }).eq("id", task);
+      if (error) throw error;
+    }
 
     req.activeProjectID = project_id;
     next();
@@ -131,26 +136,32 @@ export const deleteTask = async (req, res, next) => {
   }
 };
 
-export const updateSubtasks = async (task_id, subtasks) => {
+export const updateSubtasks = async (task_id, subtasks, removalList) => {
   const { data: existing, error: readError } = await supabase.from("subtasks").select("id").eq("task_id", task_id);
 
   if (readError) throw readError;
 
+  //from database
   const existingIds = new Set(existing.map((st) => st.id));
 
+  //loop the newcomers
   for (const subtask of subtasks || []) {
+    //skip empty subtasks
     if (subtask.text.trim().length < 1) continue;
-
+    //if subtask has an id and it exists in the database, update it
     if (subtask.id && existingIds.has(subtask.id)) {
       await supabase.from("subtasks").update({ text: subtask.text, completed: subtask.completed }).eq("id", subtask.id);
       existingIds.delete(subtask.id);
-    } else {
+    }
+    //if the subtask is a new one, insert it
+    else {
       const new_id = uuidv4();
       await supabase.from("subtasks").insert([{ id: new_id, text: subtask.text, task_id }]);
     }
   }
 
-  for (const id of existingIds) {
-    await supabase.from("subtasks").delete().eq("id", id);
+  //remove subtasks that are in the removalList
+  for (let i = 0; i < removalList.length; i++) {
+    await supabase.from("subtasks").delete().eq("id", removalList[i]);
   }
 };

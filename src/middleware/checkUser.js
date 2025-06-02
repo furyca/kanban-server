@@ -4,7 +4,7 @@ const checkUser = async (req, res, next) => {
   const authPaths = ["/login", "/signup"];
   
   const sessionID = req.cookies.sessionID;
-
+  
   if (!sessionID) {
     const authPath = authPaths.includes(req.path);
     if (!authPath) {

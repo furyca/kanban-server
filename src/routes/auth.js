@@ -10,7 +10,7 @@ router.post("/signup", signup);
 router.post("/login", login);
 router.post("/googleAuth", googleAuth);
 
-router.get("/*", checkUser);
+//router.get("/*", checkUser);
 router.get("/login", getLogin);
 router.get("/signup", getSignup);
 router.get("/dashboard", getDashboard, readProjects);

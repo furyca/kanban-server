@@ -10,7 +10,7 @@ const app = express();
 app.set("trust proxy", 1);
 app.use(
   cors({
-    origin: process.env.DEV_URL,
+    origin: process.env.PROD_URL,
     methods: ["POST", "PUT", "GET", "PATCH", "OPTIONS", "HEAD", "DELETE"],
     credentials: true,
   })
@@ -20,7 +20,7 @@ app.use(sessionMiddleware);
 app.use(express.json());
 app.use("/", routes);
 
-const PORT = process.env.DEV_SERVER_PORT || 3000;
+const PORT = process.env.PROD_SERVER_PORT || 3000;
 
 app.listen(PORT, () => {
   console.log(`Express server running at http://localhost:${PORT}/`);

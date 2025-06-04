@@ -18,7 +18,7 @@ export const googleAuth = async (req, res) => {
 
     const payload = ticket.getPayload();
 
-    const { data: existingUser } = await supabase.from("users").select("*").eq("email", payload.email).single();
+    const { data: existingUser } = await supabase.from("users").select("*").eq("email", payload.email).single();    
 
     let userID;
 
@@ -46,14 +46,19 @@ export const googleAuth = async (req, res) => {
 
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "None",
+      secure: false,
+      sameSite: "Lax",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
 
     return res.status(200).json({
       message: "Login successful!",
       redirect: "/dashboard",
+      user: {
+        id: existingUser.id,
+        username: existingUser.username,
+        email: existingUser.email,
+      },
     });
   } catch (error) {
     res.status(401).json({ error: "Invalid token" });
@@ -122,7 +127,7 @@ export const login = async (req, res) => {
 
     res.cookie("sessionID", sessionID, {
       httpOnly: true,
-      secure: true, //process.env.NODE_ENV === "production",
+      secure: true,
       sameSite: "None",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });

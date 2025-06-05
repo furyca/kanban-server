@@ -15,6 +15,7 @@ app.use(
     credentials: true,
   })
 );
+app.options("*", cors());
 app.use(cookieParser());
 app.use(sessionMiddleware);
 app.use(express.json());

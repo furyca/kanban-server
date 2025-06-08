@@ -1,7 +1,6 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import sessionMiddleware from "./middleware/session.js";
 import routes from "./routes/index.js";
 import cookieParser from "cookie-parser";
 
@@ -24,7 +23,6 @@ app.use(
 );
 app.options("*", cors());
 app.use(cookieParser());
-app.use(sessionMiddleware);
 app.use(express.json());
 app.use("/", routes);
 

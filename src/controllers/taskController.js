@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../config/db.js";
 
 export const createTask = async (req, res, next) => {
-  const { title, subtasks, project_id, status } = req.body;
+  const { title, subtasks, project_id, status, removalList } = req.body;
 
   if (!project_id) {
     return res.status(500).json({ message: "Project id cannot be null" });
@@ -31,7 +31,10 @@ export const createTask = async (req, res, next) => {
       return res.status(500).json({ message: "Error adding task" });
     }
 
-    for (const subtask of subtasks || []) {
+    for (const subtask of subtasks || []) {      
+      if (removalList.includes(subtask.subtask_id)) {
+        continue;
+      }
       const subtask_id = uuidv4();
       const { error: subtaskError } = await supabase
         .from("subtasks")

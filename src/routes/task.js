@@ -4,7 +4,7 @@ import { createTask, deleteTask, readTasks, updateTask, bulkUpdate } from "../co
 const router = express.Router();
 
 router.post("/create_task", createTask, readTasks);
-router.post("/read_tasks", readTasks); // post, because we are sending the project_id in the body
+router.post("/read_tasks", readTasks);
 router.put("/update_task", updateTask, readTasks);
 router.patch("/bulk_update_tasks", bulkUpdate, readTasks);
 router.delete("/delete_task", deleteTask, readTasks);

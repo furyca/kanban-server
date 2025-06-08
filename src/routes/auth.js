@@ -1,16 +1,10 @@
 import express from "express";
-import { getDashboard, getLogin, getSignup, googleAuth, login, logout, signup } from "../controllers/authController.js";
-import { readProjects } from "../controllers/projectController.js";
+import { googleAuth, login, signup } from "../controllers/authController.js";
 
 const router = express.Router();
 
-router.post("/logout", logout);
 router.post("/signup", signup);
 router.post("/login", login);
 router.post("/googleAuth", googleAuth);
-
-router.get("/login", getLogin);
-router.get("/signup", getSignup);
-router.get("/dashboard", getDashboard, readProjects);
 
 export default router;

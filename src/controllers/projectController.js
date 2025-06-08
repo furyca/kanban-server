@@ -4,7 +4,7 @@ import { supabase } from "../config/db.js";
 export const createProject = async (req, res, next) => {
   const { title, description, status } = req.body;
   const user_id = req.user.id;
-
+  
   try {
     const id = uuidv4();
     const created_at = new Date().toISOString();
@@ -39,7 +39,7 @@ export const createProject = async (req, res, next) => {
 };
 
 export const readProjects = async (req, res) => {
-  const user_id = req.user.id;
+  const user_id = req.user.id;    
 
   try {
     const { data: projects, error: projectError } = await supabase

@@ -63,7 +63,7 @@ export const googleAuth = async (req, res) => {
         email: user.email,
         username: user.username,
       },
-      process.env.JWT_SECRET,
+      SECRET_KEY,
       { expiresIn: "2h" }
     );
 

@@ -30,7 +30,6 @@ export const googleAuth = async (req, res) => {
       const { error: insertError } = await supabase.from("users").insert([
         {
           id: userID,
-          username: payload.name,
           google_id: payload.sub,
           avatar: payload.picture,
           email: payload.email,
@@ -38,11 +37,13 @@ export const googleAuth = async (req, res) => {
         },
       ]);
 
-      if (insertError) throw insertError;
+      if (insertError) {
+        console.error("Insert error:", insertError);
+        throw insertError;
+      }
 
       user = {
         id: userID,
-        username: payload.name,
         avatar: payload.picture,
         email: payload.email,
         created_at,
@@ -50,7 +51,6 @@ export const googleAuth = async (req, res) => {
     } else {
       user = {
         id: existingUser.id,
-        username: existingUser.username,
         email: existingUser.email,
         avatar: existingUser.avatar,
         created_at: existingUser.created_at,
@@ -61,7 +61,6 @@ export const googleAuth = async (req, res) => {
       {
         id: user.id,
         email: user.email,
-        username: user.username,
       },
       SECRET_KEY,
       { expiresIn: "2h" }
@@ -79,7 +78,7 @@ export const googleAuth = async (req, res) => {
 };
 
 export const signup = async (req, res) => {
-  const { email, username, password } = req.body;
+  const { email, password } = req.body;
 
   try {
     const id = uuidv4();
@@ -89,7 +88,6 @@ export const signup = async (req, res) => {
     const { error } = await supabase.from("users").insert([
       {
         id,
-        username,
         password: hash,
         email,
         created_at,
@@ -123,7 +121,6 @@ export const login = async (req, res) => {
     const token = jwt.sign(
       {
         id: data.id,
-        username: data.username,
         email: data.email,
       },
       SECRET_KEY,
@@ -132,7 +129,6 @@ export const login = async (req, res) => {
 
     const user = {
       id: data.id,
-      username: data.username,
       avatar: data.avatar || null,
       email: data.email,
       created_at: data.created_at,

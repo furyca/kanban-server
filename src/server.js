@@ -7,7 +7,7 @@ import cookieParser from "cookie-parser";
 const app = express();
 
 app.set("trust proxy", 1);
-const allowedOrigins = ["https://kanbanian.netlify.app", "http://localhost:5173"];
+const allowedOrigins = [process.env.DEV_URL, process.env.PROD_URL];
 app.use(
   cors({
     origin: (origin, callback) => {

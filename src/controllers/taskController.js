@@ -16,11 +16,6 @@ export const createTask = async (req, res, next) => {
     if (title.trim().length < 1) {
       return res.status(500).json({ message: "All task titles must be at least 3 characters long" });
     }
-    for (const subtask of subtasks || []) {
-      if (subtask.text.trim().length < 1) {
-        return res.status(500).json({ message: "All subtasks must be at least 3 characters long" });
-      }
-    }
 
     const { data: taskData, error: taskError } = await supabase
       .from("tasks")
@@ -31,14 +26,17 @@ export const createTask = async (req, res, next) => {
       return res.status(500).json({ message: "Error adding task" });
     }
 
-    for (const subtask of subtasks || []) {      
+    for (const subtask of subtasks || []) {
       if (removalList.includes(subtask.subtask_id)) {
         continue;
       }
-      const subtask_id = uuidv4();
+      if (subtask.text.trim().length < 1) {
+        return res.status(500).json({ message: "All subtasks must be at least 3 characters long" });
+      }
+      //const subtask_id = uuidv4();
       const { error: subtaskError } = await supabase
         .from("subtasks")
-        .insert([{ id: subtask_id, text: subtask.text, task_id }]);
+        .insert([{ id: subtask.subtask_id, text: subtask.text, task_id }]);
 
       if (subtaskError) {
         console.error(subtaskError);
@@ -75,10 +73,7 @@ export const readTasks = async (req, res) => {
 
       if (subtaskError) throw subtaskError;
 
-      task.subtasks = subtasks.map((subtask) => ({
-        subtask_id: subtask.id,
-        ...subtask,
-      }));
+      task.subtasks = subtasks.map((subtask) => ({ subtask_id: subtask.id, ...subtask }));
     }
 
     return res.status(200).json({ message: "Tasks read successfully!", tasks });
@@ -152,14 +147,17 @@ export const updateSubtasks = async (task_id, subtasks, removalList) => {
     //skip empty subtasks
     if (subtask.text.trim().length < 1) continue;
     //if subtask has an id and it exists in the database, update it
-    if (subtask.id && existingIds.has(subtask.id)) {
-      await supabase.from("subtasks").update({ text: subtask.text, completed: subtask.completed }).eq("id", subtask.id);
-      existingIds.delete(subtask.id);
+    //removed subtask.id &&
+    if (existingIds.has(subtask.subtask_id)) {
+      await supabase
+        .from("subtasks")
+        .update({ text: subtask.text, completed: subtask.completed })
+        .eq("id", subtask.subtask_id);
+      existingIds.delete(subtask.subtask_id);
     }
     //if the subtask is a new one, insert it
     else {
-      const new_id = uuidv4();
-      await supabase.from("subtasks").insert([{ id: new_id, text: subtask.text, task_id }]);
+      await supabase.from("subtasks").insert([{ id: subtask.subtask_id, text: subtask.text, task_id }]);
     }
   }
 

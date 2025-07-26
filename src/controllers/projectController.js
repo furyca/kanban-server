@@ -72,7 +72,7 @@ export const readProjects = async (req, res) => {
 };
 
 export const updateProject = async (req, res, next) => {
-  const { id, title, description, status } = req.body;
+  const { id, title, description, status } = req.body;  
 
   try {
     const { data: existingStatuses, error: existingStatusError } = await supabase

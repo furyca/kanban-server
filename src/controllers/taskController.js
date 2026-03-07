@@ -2,57 +2,71 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../config/db.js";
 
 export const createTask = async (req, res, next) => {
-  const { title, subtasks, project_id, status, removalList } = req.body;
+  const { title, subtasks, project_id, statusID, toDelete } = req.body;
 
   if (!project_id) {
     return res.status(500).json({ message: "Project id cannot be null" });
+  }
+  if (title.trim().length < 1) {
+    return res.status(500).json({ message: "All task titles must be at least 3 characters long" });
   }
 
   try {
     const task_id = uuidv4();
     const created_at = new Date().toISOString();
 
-    // Error checking
-    if (title.trim().length < 1) {
-      return res.status(500).json({ message: "All task titles must be at least 3 characters long" });
-    }
-
     const { data: taskData, error: taskError } = await supabase
       .from("tasks")
-      .insert([{ id: task_id, project_id, title, status, created_at }]);
+      .insert([{ id: task_id, project_id, title, statusID, created_at }])
+      .select()
+      .single();
 
     if (taskError) {
       console.error(taskError);
       return res.status(500).json({ message: "Error adding task" });
     }
 
-    for (const subtask of subtasks || []) {
-      if (removalList.includes(subtask.subtask_id)) {
-        continue;
-      }
-      if (subtask.text.trim().length < 1) {
-        return res.status(500).json({ message: "All subtasks must be at least 3 characters long" });
-      }
-      //const subtask_id = uuidv4();
-      const { error: subtaskError } = await supabase
-        .from("subtasks")
-        .insert([{ id: subtask.subtask_id, text: subtask.text, task_id }]);
+    if (subtasks && subtasks.length > 0) {
+      for (const subtask of subtasks) {
+        if (toDelete?.includes(subtask.subtask_id) || subtask.text.trim().length < 1) {
+          continue;
+        }
 
-      if (subtaskError) {
-        console.error(subtaskError);
-        return res.status(500).json({ message: "Error adding subtask" });
+        const subtask_id = uuidv4();
+        const { error: subtaskError } = await supabase
+          .from("subtasks")
+          .insert([{ id: subtask_id, text: subtask.text, task_id }]);
+
+        if (subtaskError) {
+          console.error(subtaskError);
+          return res.status(500).json({ message: "Error adding subtask" });
+        }
       }
     }
 
-    next();
+    const tasks = await readTasks(project_id);
+
+    return res.status(201).json({ message: "Task added successfully", tasks });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Error adding task" });
+    return res.status(500).json({ message: "Error adding task" });
   }
 };
 
-export const readTasks = async (req, res) => {
-  let project_id = req.body.project_id || req.activeProjectID;
+export const readProjectTasks = async (req, res) => {
+  const project_id = req.body.project_id;
+  if (!project_id) return res.status(400).json({ message: "No project id found" });
+
+  const tasks = await readTasks(project_id);
+
+  if (tasks) {
+    return res.status(200).json({ message: "Tasks read successfully!", tasks });
+  } else {
+    return res.status(500).json({ message: "Error reading tasks" });
+  }
+};
+
+export const readTasks = async (project_id) => {
   if (!project_id) return res.status(400).json({ message: "Project ID is required." });
 
   try {
@@ -73,32 +87,34 @@ export const readTasks = async (req, res) => {
 
       if (subtaskError) throw subtaskError;
 
-      task.subtasks = subtasks.map((subtask) => ({ subtask_id: subtask.id, ...subtask }));
+      task.subtasks = subtasks;
     }
 
-    return res.status(200).json({ message: "Tasks read successfully!", tasks });
+    return tasks;
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Error reading tasks" });
+    return null;
   }
 };
 
-export const updateTask = async (req, res, next) => {
-  const { id, title, subtasks, status, project_id, removalList } = req.body;
+export const updateTask = async (req, res) => {
+  const { id, title, statusID, project_id, toDelete, toUpdate, toAdd } = req.body;
   if (!project_id || !id) return res.status(400).json({ message: "Missing task ID or project ID" });
 
   try {
     const updated_at = new Date().toISOString();
-    const { error: updateError } = await supabase.from("tasks").update({ title, status, updated_at }).eq("id", id);
+    const { error: updateError } = await supabase.from("tasks").update({ title, statusID, updated_at }).eq("id", id);
 
     if (updateError) throw updateError;
 
-    await updateSubtasks(id, subtasks, removalList);
-    req.activeProjectID = project_id;
-    next();
+    await updateSubtasks(id, toDelete, toUpdate, toAdd);
+
+    const tasks = await readTasks(project_id);
+
+    return res.status(200).json({ message: "Task updated successfully", tasks });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Error updating task" });
+    return res.status(500).json({ message: "Error updating task" });
   }
 };
 
@@ -107,15 +123,15 @@ export const bulkUpdate = async (req, res, next) => {
 
   try {
     for (const task in updates) {
-      const { error } = await supabase.from("tasks").update({ status: updates[task] }).eq("id", task);
+      const { error } = await supabase.from("tasks").update({ statusID: updates[task] }).eq("id", task);
       if (error) throw error;
     }
 
     req.activeProjectID = project_id;
-    next();
+    return res.status(200).json({ message: "Tasks updated successfully" });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Error updating task" });
+    return res.status(500).json({ message: "Error updating task" });
   }
 };
 
@@ -127,42 +143,35 @@ export const deleteTask = async (req, res, next) => {
     if (error) throw error;
 
     req.activeProjectID = project_id;
-    next();
+    return res.status(200).json({
+      message: "Task deleted successfully",
+      deletedTaskID: id,
+    });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Error deleting task" });
+    return res.status(500).json({ message: "Error deleting task" });
   }
 };
 
-export const updateSubtasks = async (task_id, subtasks, removalList) => {
-  const { data: existing, error: readError } = await supabase.from("subtasks").select("id").eq("task_id", task_id);
-
-  if (readError) throw readError;
-
-  //from database
-  const existingIds = new Set(existing.map((st) => st.id));
-
-  //loop the newcomers
-  for (const subtask of subtasks || []) {
-    //skip empty subtasks
-    if (subtask.text.trim().length < 1) continue;
-    //if subtask has an id and it exists in the database, update it
-    //removed subtask.id &&
-    if (existingIds.has(subtask.subtask_id)) {
-      await supabase
-        .from("subtasks")
-        .update({ text: subtask.text, completed: subtask.completed })
-        .eq("id", subtask.subtask_id);
-      existingIds.delete(subtask.subtask_id);
-    }
-    //if the subtask is a new one, insert it
-    else {
-      await supabase.from("subtasks").insert([{ id: subtask.subtask_id, text: subtask.text, task_id }]);
+export const updateSubtasks = async (task_id, toDelete, toUpdate, toAdd) => {
+  if (toDelete && toDelete.length > 0) {
+    for (let i = 0; i < toDelete.length; i++) {
+      await supabase.from("subtasks").delete().eq("id", toDelete[i]);
     }
   }
-
-  //remove subtasks that are in the removalList
-  for (let i = 0; i < removalList.length; i++) {
-    await supabase.from("subtasks").delete().eq("id", removalList[i]);
+  if (toAdd && toAdd.length > 0) {
+    for (let i = 0; i < toAdd.length; i++) {
+      await supabase
+        .from("subtasks")
+        .insert([{ id: toAdd[i].id, text: toAdd[i].text, task_id, completed: toAdd[i].completed }]);
+    }
+  }
+  if (toUpdate && toUpdate.length > 0) {
+    for (let i = 0; i < toUpdate.length; i++) {
+      await supabase
+        .from("subtasks")
+        .update({ text: toUpdate[i].text, completed: toUpdate[i].completed })
+        .eq("id", toUpdate[i].id);
+    }
   }
 };

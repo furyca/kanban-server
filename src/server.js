@@ -25,13 +25,12 @@ app.use(
 app.options("*", cors());
 app.use(cookieParser());
 app.use(express.json());
-app.use("/", routes);
-
 app.get("/ping", async (req, res) => {
   await supabase.from("users").select("id").limit(1);
 
   res.send("pong");
 });
+app.use("/", routes);
 
 const PORT = process.env.PROD_SERVER_PORT || 3000;
 

@@ -1,22 +1,44 @@
 import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../config/db.js";
+import { HttpError, assertProjectOwner, isNonEmptyString, sendError } from "../utils/ownership.js";
 
-export const createProject = async (req, res, next) => {
-  const { user_id, title, description, statuses } = req.body;
+const validateProjectInput = (title, statuses) => {
+  if (!isNonEmptyString(title)) {
+    throw new HttpError(400, "Project title cannot be empty");
+  }
+  if (statuses !== undefined && !Array.isArray(statuses)) {
+    throw new HttpError(400, "Statuses must be an array");
+  }
+  for (const state of statuses || []) {
+    if (!state?.id || !isNonEmptyString(state.text)) {
+      throw new HttpError(400, "Status names cannot be empty");
+    }
+  }
+};
+
+/** Fetches statuses of several projects in one query, grouped by project_id. */
+const statusesByProject = async (projectIds) => {
+  const grouped = Object.fromEntries(projectIds.map((id) => [id, []]));
+  if (projectIds.length === 0) return grouped;
+
+  const { data, error } = await supabase.from("status").select("*").in("project_id", projectIds);
+  if (error) throw error;
+
+  for (const status of data) grouped[status.project_id].push(status);
+  return grouped;
+};
+
+export const createProject = async (req, res) => {
+  const { title, description, statuses } = req.body;
+  // Always take the owner from the verified token, never from the request body.
+  const user_id = req.user.id;
 
   try {
+    validateProjectInput(title, statuses);
+
     const id = uuidv4();
     const created_at = new Date().toISOString();
 
-    if (title.trim().length < 1) {
-      return res.status(500).json({ message: "Project title must be at least 3 characters long" });
-    }
-
-    for (const state of statuses || []) {
-      if (state.text.trim().length < 1) {
-        return res.status(500).json({ message: "All status must be at least 3 characters long" });
-      }
-    }
     const { data: projectData, error: projectError } = await supabase
       .from("projects")
       .insert([{ id, user_id, title, description, created_at }])
@@ -25,32 +47,32 @@ export const createProject = async (req, res, next) => {
 
     if (projectError) throw projectError;
 
-    let createdStatuses = []
+    let createdStatuses = [];
 
-    for (const state of statuses || []) {
-      const { data: insertedStatus, error: statusError } = await supabase
+    if (statuses?.length) {
+      const { data, error: statusError } = await supabase
         .from("status")
-        .insert([{ id: state.id, text: state.text, project_id: id }]).select().single();
+        .insert(statuses.map((s) => ({ id: s.id, text: s.text, project_id: id })))
+        .select();
 
-      createdStatuses.push(insertedStatus)
       if (statusError) throw statusError;
+      createdStatuses = data;
     }
 
-    const project = { ...projectData, statuses: createdStatuses }
+    const project = { ...projectData, statuses: createdStatuses };
 
     return res.status(200).json({
       message: "Project created successfully",
       project,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Error adding project" });
+    return sendError(res, err, "Error adding project");
   }
 };
 
 export const readProjects = async (req, res) => {
-  const user_id = req.user.id;
-  if (!user_id) res.status(403).json({ message: "No user id found" });
+  const user_id = req.user?.id;
+  if (!user_id) return res.status(403).json({ message: "No user id found" });
 
   try {
     const { data: projects, error: projectError } = await supabase
@@ -61,30 +83,26 @@ export const readProjects = async (req, res) => {
 
     if (projectError) throw projectError;
 
-    for (let project of projects) {
-      const { data: statuses, error: statusError } = await supabase
-        .from("status")
-        .select("*")
-        .eq("project_id", project.id);
+    const grouped = await statusesByProject(projects.map((p) => p.id));
+    for (const project of projects) project.statuses = grouped[project.id];
 
-      if (statusError) throw statusError;
-      project.statuses = statuses;
-    }
     return res.status(200).json({
       message: "Projects read successfully!",
       projects,
-      selectedProjectID: req.selectedProjectID,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Error reading projects" });
+    return sendError(res, err, "Error reading projects");
   }
 };
 
-export const updateProject = async (req, res, next) => {
-  const { projectID, title, description, statuses } = req.body;
+export const updateProject = async (req, res) => {
+  const { projectID, title, description } = req.body;
+  const statuses = req.body.statuses || [];
 
   try {
+    validateProjectInput(title, statuses);
+    await assertProjectOwner(projectID, req.user.id);
+
     const { data: existingStatuses, error: existingStatusError } = await supabase
       .from("status")
       .select("*")
@@ -92,26 +110,36 @@ export const updateProject = async (req, res, next) => {
 
     if (existingStatusError) throw existingStatusError;
 
-    for (const existingStatus of existingStatuses) {
-      if (!statuses.find((s) => s.id === existingStatus.id)) {
-        const { error } = await supabase.from("status").delete().eq("id", existingStatus.id);
-        if (error) throw error;
-      }
+    const existingIds = new Set(existingStatuses.map((s) => s.id));
+    const incomingIds = new Set(statuses.map((s) => s.id));
+
+    const toRemove = existingStatuses.filter((s) => !incomingIds.has(s.id)).map((s) => s.id);
+    if (toRemove.length) {
+      const { error } = await supabase.from("status").delete().eq("project_id", projectID).in("id", toRemove);
+      if (error) throw error;
     }
 
-    let updatedStatuses = statuses
+    const updatedStatuses = [];
 
-    for (const state of statuses || []) {
-      if (existingStatuses.find((s) => s.id === state.id)) {
-        const { error } = await supabase.from("status").update({ text: state.text }).eq("id", state.id);
-        if (error) throw error;
-      } else {
-        const { data: insertedStatus, error } = await supabase
+    for (const state of statuses) {
+      if (existingIds.has(state.id)) {
+        const { data, error } = await supabase
           .from("status")
-          .insert([{ id: state.id, text: state.text, project_id: projectID }]).select().single();
-
-          updatedStatuses.push(insertedStatus)
+          .update({ text: state.text })
+          .eq("id", state.id)
+          .eq("project_id", projectID)
+          .select()
+          .single();
         if (error) throw error;
+        updatedStatuses.push(data);
+      } else {
+        const { data, error } = await supabase
+          .from("status")
+          .insert([{ id: state.id, text: state.text, project_id: projectID }])
+          .select()
+          .single();
+        if (error) throw error;
+        updatedStatuses.push(data);
       }
     }
 
@@ -119,35 +147,37 @@ export const updateProject = async (req, res, next) => {
       .from("projects")
       .update({ title, description })
       .eq("id", projectID)
+      .eq("user_id", req.user.id)
       .select()
       .single();
 
     if (updateError) throw updateError;
 
-    const project = { ...projectData, statuses: updatedStatuses }
+    const project = { ...projectData, statuses: updatedStatuses };
 
     return res.status(200).json({
       message: "Project updated successfully",
       project,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Error updating project" });
+    return sendError(res, err, "Error updating project");
   }
 };
 
-export const deleteProject = async (req, res, next) => {
+export const deleteProject = async (req, res) => {
   const { id } = req.body;
 
   try {
-    const { error } = await supabase.from("projects").delete().eq("id", id);
+    await assertProjectOwner(id, req.user.id);
+
+    const { error } = await supabase.from("projects").delete().eq("id", id).eq("user_id", req.user.id);
     if (error) throw error;
+
     return res.status(200).json({
       message: "Project deleted successfully",
       deletedProjectID: id,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Error deleting project" });
+    return sendError(res, err, "Error deleting project");
   }
 };

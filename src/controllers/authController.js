@@ -117,12 +117,45 @@ export const googleAuth = async (req, res) => {
   }
 };
 
+const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+// Kept identical to the client's pattern (kanban-client/src/utils/patterns.ts) so the
+// server never rejects a password the sign-up form accepted.
+const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&-_])[A-Za-z\d@$!%*?&-_]{8,}$/;
+
+const publicUser = (user) => ({
+  id: user.id,
+  email: user.email,
+  avatar: user.avatar ?? null,
+  created_at: user.created_at,
+});
+
 export const signup = async (req, res) => {
   const { email, password } = req.body;
 
+  if (typeof email !== "string" || !EMAIL_PATTERN.test(email)) {
+    return res.status(400).json({ message: "Invalid email." });
+  }
+  if (typeof password !== "string" || !PASSWORD_PATTERN.test(password)) {
+    return res.status(400).json({
+      message:
+        "Password must be at least 8 characters long and include a lowercase, an uppercase, a digit and a special character.",
+    });
+  }
+
   try {
+    const { data: existingUser, error: lookupError } = await supabase
+      .from("users")
+      .select("id")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (lookupError) throw lookupError;
+    if (existingUser) {
+      return res.status(409).json({ message: "An account with this email already exists." });
+    }
+
     const id = uuidv4();
-    const hash = bcrypt.hashSync(password, 10);
+    const hash = await bcrypt.hash(password, 10);
     const created_at = new Date().toISOString();
 
     const { error } = await supabase.from("users").insert([
@@ -149,9 +182,10 @@ export const login = async (req, res) => {
   }
 
   try {
-    const { data: user, error } = await supabase.from("users").select("*").eq("email", email).single();
+    const { data: user, error } = await supabase.from("users").select("*").eq("email", email).maybeSingle();
 
-    if (error || !user) {
+    // Google-only accounts have no password; treat them as invalid credentials.
+    if (error || !user || !user.password) {
       return res.status(401).json({ message: "Invalid credentials." });
     }
 
@@ -202,18 +236,12 @@ export const login = async (req, res) => {
       maxAge: REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000,
     });
 
-    // const user = {
-    //   id: data.id,
-    //   avatar: data.avatar || null,
-    //   email: data.email,
-    //   created_at: data.created_at,
-    // };
-
     return res.status(200).json({
       message: "Login successful!",
       redirect: "/dashboard",
       accessToken,
-      user,
+      // Never send the password hash (or other internal columns) to the client.
+      user: publicUser(user),
     });
   } catch (error) {
     console.error("Error querying Supabase", error);

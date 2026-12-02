@@ -3,16 +3,24 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../config/db.js";
 import { OAuth2Client } from "google-auth-library";
 import jwt from "jsonwebtoken";
+import {
+  REFRESH_TOKEN_SECRET,
+  clearRefreshCookie,
+  findTokenRow,
+  issueRefreshToken,
+  retireTokenRow,
+  revokeRefreshToken,
+} from "../utils/refreshTokens.js";
 
 if (!process.env.ACCESS_TOKEN_SECRET || !process.env.REFRESH_TOKEN_SECRET) {
   throw new Error("JWT secrets not set in environment variables!");
 }
 
-export const isProd = process.env.NODE_ENV === "production";
 export const ACCESS_TOKEN_SECRET = process.env.ACCESS_TOKEN_SECRET;
-export const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET;
 export const ACCESS_TOKEN_EXPIRES = "15m";
-export const REFRESH_TOKEN_EXPIRES_DAYS = 7;
+
+const signAccessToken = (user) =>
+  jwt.sign({ id: user.id, email: user.email }, ACCESS_TOKEN_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRES });
 const CLIENT_ID = "908384412110-vkaoej6m1ef82drrise1sl06nct5hqur.apps.googleusercontent.com";
 const client = new OAuth2Client(CLIENT_ID);
 
@@ -65,46 +73,8 @@ export const googleAuth = async (req, res) => {
       };
     }
 
-    const accessToken = jwt.sign(
-      {
-        id: user.id,
-        email: user.email,
-      },
-      ACCESS_TOKEN_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-
-    const refreshToken = jwt.sign(
-      {
-        id: user.id,
-      },
-      REFRESH_TOKEN_SECRET,
-      { expiresIn: `${REFRESH_TOKEN_EXPIRES_DAYS}d` },
-    );
-
-    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000).toISOString();
-
-    const { error: tokenError } = await supabase.from("user_tokens").insert([
-      {
-        user_id: user.id,
-        token: refreshToken,
-        expires_at: expiresAt,
-        user_agent: req.headers["user-agent"],
-        ip_address: req.ip,
-      },
-    ]);
-
-    if (tokenError) {
-      console.error("Failed to save refresh token:", tokenError);
-      return res.status(500).json({ error: "Internal server error" });
-    }
-
-    res.cookie("refresh_token", refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? "none" : "lax",
-      maxAge: REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000,
-    });
+    const accessToken = signAccessToken(user);
+    await issueRefreshToken(req, res, user.id);
 
     return res.status(200).json({
       message: "Login successful!",
@@ -195,46 +165,8 @@ export const login = async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials." });
     }
 
-    const accessToken = jwt.sign(
-      {
-        id: user.id,
-        email: user.email,
-      },
-      ACCESS_TOKEN_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-
-    const refreshToken = jwt.sign(
-      {
-        id: user.id,
-      },
-      REFRESH_TOKEN_SECRET,
-      { expiresIn: `${REFRESH_TOKEN_EXPIRES_DAYS}d` },
-    );
-
-    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000).toISOString();
-
-    const { error: tokenError } = await supabase.from("user_tokens").insert([
-      {
-        user_id: user.id,
-        token: refreshToken,
-        expires_at: expiresAt,
-        user_agent: req.headers["user-agent"],
-        ip_address: req.ip,
-      },
-    ]);
-
-    if (tokenError) {
-      console.error("Failed to save refresh token:", tokenError);
-      return res.status(500).json({ error: "Internal server error" });
-    }
-
-    res.cookie("refresh_token", refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? "none" : "lax",
-      maxAge: REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000,
-    });
+    const accessToken = signAccessToken(user);
+    await issueRefreshToken(req, res, user.id);
 
     return res.status(200).json({
       message: "Login successful!",
@@ -252,19 +184,9 @@ export const login = async (req, res) => {
 export const logout = async (req, res) => {
   try {
     const refreshToken = req.cookies.refresh_token;
+    if (refreshToken) await revokeRefreshToken(refreshToken);
 
-    if (refreshToken) {
-      // Delete refresh token from DB
-      await supabase.from("user_tokens").delete().eq("token", refreshToken);
-    }
-
-    // Clear cookie
-    res.clearCookie("refresh_token", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-    });
-
+    clearRefreshCookie(res);
     return res.json({ message: "Logged out successfully" });
   } catch (error) {
     console.error("Logout error:", error);
@@ -282,57 +204,51 @@ export const me = async (req, res) => {
   res.json({ user });
 };
 
+/**
+ * Exchanges a valid refresh token for a new access token AND a new refresh
+ * token (rotation). The old refresh token remains usable only for a short
+ * grace window to tolerate concurrent requests.
+ */
 export const refreshAccessToken = async (req, res) => {
+  const unauthenticated = () => {
+    clearRefreshCookie(res);
+    return res.status(200).json({ authenticated: false });
+  };
+
   try {
     const refreshToken = req.cookies.refresh_token;
+    if (!refreshToken) return res.status(200).json({ authenticated: false });
 
-    if (!refreshToken) {
-      return res.status(200).json({
-        authenticated: false,
-      });
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshToken, REFRESH_TOKEN_SECRET);
+    } catch {
+      return unauthenticated();
     }
 
-    // 1. Verify refresh token
-    const decoded = jwt.verify(refreshToken, REFRESH_TOKEN_SECRET);
-
-    // 2. Check refresh token existence in DB
-    const { data: tokenRow } = await supabase.from("user_tokens").select("*").eq("token", refreshToken).single();
-
-    if (!tokenRow) {
-      return res.status(200).json({
-        authenticated: false,
-      });
+    const tokenRow = await findTokenRow(refreshToken);
+    if (!tokenRow || tokenRow.user_id !== decoded.id || new Date(tokenRow.expires_at) < new Date()) {
+      return unauthenticated();
     }
 
-    // 3. Check expiration in DB
-    if (new Date(tokenRow.expires_at) < new Date()) {
-      return res.status(200).json({
-        authenticated: false,
-      });
-    }
-
-    // 4. Fetch user from DB
-    const { data: user } = await supabase
+    const { data: user, error: userError } = await supabase
       .from("users")
       .select("id, email, avatar, created_at")
       .eq("id", decoded.id)
-      .single();
+      .maybeSingle();
 
-    if (!user) {
-      return res.status(404).json({ msg: "User not found" });
-    }
+    if (userError) throw userError;
+    if (!user) return unauthenticated();
 
-    // 5. Generate new access token
-    const accessToken = jwt.sign({ id: user.id, email: user.email }, ACCESS_TOKEN_SECRET, {
-      expiresIn: ACCESS_TOKEN_EXPIRES,
-    });
+    await issueRefreshToken(req, res, user.id);
+    await retireTokenRow(tokenRow);
 
     return res.json({
-      accessToken,
-      user,
+      accessToken: signAccessToken(user),
+      user: publicUser(user),
     });
   } catch (error) {
     console.error(error);
-    return res.status(403).json({ msg: "Could not refresh access token" });
+    return res.status(500).json({ msg: "Could not refresh access token" });
   }
 };
